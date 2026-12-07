@@ -60,6 +60,265 @@ const iconOf = (rel) => {
 };
 const fmtSize = (n) => n >= 1024 * 1024 ? (n / 1048576).toFixed(2) + " MB" : (n / 1024).toFixed(1) + " KB";
 
+// ---------- 代码高亮（纯前端离线实现，不依赖 CDN） ----------
+const HL_MAX = 120000;            // 超过此长度的文本不做高亮，仅带行号纯文本展示
+let edMode = "preview";           // 'preview' | 'edit'
+let edFolded = false, conFolded = false;
+let pvKey = "", pvCode = null;    // 预览缓存，避免轮询时重复高亮
+
+const LANG_MAP = {
+  py: "python", pyw: "python", pyi: "python",
+  js: "javascript", mjs: "javascript", cjs: "javascript", jsx: "javascript",
+  ts: "typescript", tsx: "typescript",
+  json: "json", json5: "json",
+  yaml: "yaml", yml: "yaml", toml: "toml", ini: "ini", cfg: "ini", conf: "ini",
+  env: "ini", properties: "ini", lock: "text",
+  md: "markdown", markdown: "markdown",
+  html: "html", htm: "html", vue: "html", xml: "xml", svg: "xml",
+  css: "css", scss: "css", less: "css",
+  sh: "shell", bash: "shell", zsh: "shell",
+  bat: "bat", cmd: "bat",
+  ps1: "powershell", psm1: "powershell",
+  sql: "sql", go: "go", java: "java", c: "c", h: "c", cpp: "cpp", hpp: "cpp",
+  cs: "csharp", php: "php", rb: "ruby", lua: "lua", rs: "rust", kt: "kotlin", swift: "swift"
+};
+
+function langOf(rel) {
+  const name = ((rel || "").split("/").pop() || "").toLowerCase();
+  if (!name) return "text";
+  if (name.startsWith(".env")) return "ini";
+  if (name === "dockerfile") return "shell";
+  if (name === "makefile") return "shell";
+  const e = name.includes(".") ? name.split(".").pop() : "";
+  return LANG_MAP[e] || "text";
+}
+
+function escHtml(s) {
+  return String(s).replace(/[&<>]/g, (c) => c === "&" ? "&amp;" : c === "<" ? "&lt;" : "&gt;");
+}
+
+const KW_PY = "and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield match case";
+const KW_JS = "await async break case catch class const continue debugger default delete do else export extends finally for function if import in instanceof let new of return static super switch this throw try typeof var void while with yield";
+const KW_TS = KW_JS + " interface type enum implements readonly public private protected abstract namespace declare as satisfies keyof infer is asserts";
+const KW_GO = "break case chan const continue default defer else fallthrough for func go goto if import interface map package range return select struct switch type var";
+const KW_JAVA = "abstract assert boolean break byte case catch char class const continue default do double else enum extends final finally float for goto if implements import instanceof int interface long native new package private protected public return short static super switch synchronized this throw throws transient try void volatile while var record";
+const KW_C = "auto break case char const continue default do double else enum extern float for goto if inline int long register return short signed sizeof static struct switch typedef union unsigned void volatile while";
+const KW_CS = "abstract as base bool break byte case catch char checked class const continue decimal default delegate do double else enum event explicit extern false finally fixed float for foreach goto if implicit in int interface internal is lock long namespace new null object operator out override params private protected public readonly ref return sbyte sealed short sizeof stackalloc static string struct switch this throw true try typeof uint ulong unchecked unsafe ushort using virtual void volatile while var async await";
+const KW_SH = "if then else elif fi for while until do done case esac function in return local export readonly declare unset shift exit set trap source alias echo cd test";
+const KW_BAT = "if else exist not defined goto call set setlocal endlocal for in do echo pause exit start cd pushd popd shift";
+const KW_PS = "begin break catch class continue data define do dynamicparam else elseif end enum exit filter finally for foreach from function if in param process return switch throw trap try until using var while";
+const KW_SQL = "select from where insert into values update set delete create table drop alter add column primary key foreign references join left right inner outer on group by order having limit offset union all distinct as and or not null is like between exists case when then else end index view database default";
+const KW_RB = "begin break case class def do else elsif end ensure for if in module next nil not or raise rescue return self super then unless until when while yield require attr_accessor";
+const KW_LUA = "and break do else elseif end false for function goto if in local nil not or repeat return then true until while";
+const KW_PHP = "abstract and array as break callable case catch class clone const continue declare default do echo else elseif empty endfor endforeach endif endswitch endwhile eval exit extends final finally fn for foreach function global goto if implements include interface isset list match namespace new or print private protected public require return static switch throw trait try unset use var while yield";
+const KW_RUST = "as async await break const continue crate dyn else enum extern false fn for if impl in let loop match mod move mut pub ref return self static struct super trait true type unsafe use where while";
+
+const cLike = (kw) => ({ line: ["//"], blocks: [["/*", "*/"]], strs: ['"', "'"], kw });
+const SPEC = {
+  python: { line: ["#"], blocks: [["\"\"\"", "\"\"\""], ["'''", "'''"]], strs: ['"', "'"], kw: KW_PY },
+  javascript: { line: ["//"], blocks: [["/*", "*/"]], strs: ["`", '"', "'"], multi: ["`"], kw: KW_JS },
+  typescript: { line: ["//"], blocks: [["/*", "*/"]], strs: ["`", '"', "'"], multi: ["`"], kw: KW_TS },
+  json: { line: [], strs: ['"'], kw: "true false null", keys: true },
+  yaml: { line: ["#"], strs: ['"', "'"], kw: "true false null yes no on off", keys: true },
+  ini: { line: ["#", ";"], strs: ['"', "'"], keys: true },
+  toml: { line: ["#"], strs: ['"', "'"], blocks: [["\"\"\"", "\"\"\""], ["'''", "'''"]], keys: true },
+  css: { line: [], blocks: [["/*", "*/"]], strs: ['"', "'"] },
+  shell: { line: ["#"], strs: ['"', "'"], kw: KW_SH },
+  bat: { line: ["::"], strs: ['"'], kw: KW_BAT },
+  powershell: { line: ["#"], blocks: [["<#", "#>"]], strs: ['"', "'"], kw: KW_PS },
+  sql: { line: ["--"], blocks: [["/*", "*/"]], strs: ["'", '"'], kw: KW_SQL },
+  go: cLike(KW_GO), java: cLike(KW_JAVA), c: cLike(KW_C), cpp: cLike(KW_C),
+  csharp: cLike(KW_CS), ruby: { line: ["#"], strs: ['"', "'"], kw: KW_RB },
+  lua: { line: ["--"], blocks: [["--[[", "]]"]], strs: ['"', "'"], kw: KW_LUA },
+  php: { line: ["//", "#"], blocks: [["/*", "*/"]], strs: ['"', "'"], kw: KW_PHP },
+  rust: cLike(KW_RUST), kotlin: cLike(KW_JAVA), swift: cLike(KW_JAVA),
+  text: { line: [], strs: [] }
+};
+
+function tokGeneric(code, spec) {
+  const out = [];
+  const n = code.length;
+  const kw = new Set((spec.kw || "").split(/\s+/).filter(Boolean));
+  const push = (c, t) => { if (t) out.push([c, t]); };
+  const lits = /^(true|false|null|None|True|False|undefined|nil)$/;
+  let i = 0;
+  while (i < n) {
+    // 配置类：行首 key / [section]
+    if (spec.keys && (i === 0 || code[i - 1] === "\n")) {
+      if (code[i] === "[") {
+        const j2 = code.indexOf("]", i);
+        if (j2 > 0 && j2 - i < 120) { push("tk-key", code.slice(i, j2 + 1)); i = j2 + 1; continue; }
+      }
+      const m = /^([ \t-]*)([A-Za-z_$][\w.$-]*)([ \t]*[:=])/.exec(code.slice(i, i + 256));
+      if (m) { push("tk-txt", m[1]); push("tk-key", m[2]); push("tk-op", m[3]); i += m[0].length; continue; }
+    }
+    // 块注释
+    let hit = null;
+    for (const blk of spec.blocks || []) { if (code.startsWith(blk[0], i)) { hit = blk; break; } }
+    if (hit) {
+      const j2 = code.indexOf(hit[1], i + hit[0].length);
+      const end = j2 < 0 ? n : j2 + hit[1].length;
+      push("tk-com", code.slice(i, end)); i = end; continue;
+    }
+    // 行注释
+    let lc = null;
+    for (const t of spec.line || []) { if (code.startsWith(t, i)) { lc = t; break; } }
+    if (lc !== null) {
+      let j2 = code.indexOf("\n", i); if (j2 < 0) j2 = n;
+      push("tk-com", code.slice(i, j2)); i = j2; continue;
+    }
+    // 字符串
+    let sd = null;
+    for (const s of spec.strs || []) { if (code.startsWith(s, i)) { sd = s; break; } }
+    if (sd) {
+      const multi = sd.length >= 3 || (spec.multi || []).includes(sd);
+      let j2 = i + sd.length;
+      while (j2 < n) {
+        if (code[j2] === "\\" && spec.esc !== false) { j2 += 2; continue; }
+        if (code.startsWith(sd, j2)) { j2 += sd.length; break; }
+        if (!multi && code[j2] === "\n") break;
+        j2++;
+      }
+      j2 = Math.min(j2, n);
+      let k = j2; while (k < n && (code[k] === " " || code[k] === "\t")) k++;
+      push(spec.keys && code[k] === ":" ? "tk-key" : "tk-str", code.slice(i, j2)); i = j2; continue;
+    }
+    const c = code[i];
+    // 数字
+    if (c >= "0" && c <= "9") {
+      const m = /^(0[xX][0-9a-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?)/.exec(code.slice(i, i + 48));
+      if (m) { push("tk-num", m[0]); i += m[0].length; continue; }
+    }
+    // 标识符 / 关键字 / 函数名
+    if (/[A-Za-z_$]/.test(c)) {
+      const m = /^[A-Za-z_$][\w$]*/.exec(code.slice(i, i + 256));
+      const w = m[0];
+      let k = i + w.length;
+      while (k < n && (code[k] === " " || code[k] === "\t")) k++;
+      if (kw.has(w)) push("tk-kw", w);
+      else if (lits.test(w)) push("tk-num", w);
+      else if (code[k] === "(") push("tk-fn", w);
+      else push("tk-txt", w);
+      i += w.length; continue;
+    }
+    // 运算符
+    if ("=+-*/<>!&|%^~:".includes(c)) { push("tk-op", c); i++; continue; }
+    // 其它普通字符（空格、换行、括号、中文…）
+    let j2 = i + 1;
+    while (j2 < n && !/[A-Za-z0-9_$\"'`\/#<>=+\-*!&|%^~:]/.test(code[j2])) j2++;
+    push("tk-txt", code.slice(i, j2)); i = j2;
+  }
+  return out;
+}
+
+function tokMarkup(code) {
+  const out = [];
+  const n = code.length;
+  const push = (c, t) => { if (t) out.push([c, t]); };
+  const blank = (s) => (/^\s*$/.test(s) ? "tk-txt" : "tk-txt");
+  let i = 0;
+  while (i < n) {
+    if (code.startsWith("<!--", i)) {
+      let j = code.indexOf("-->", i + 4); j = j < 0 ? n : j + 3;
+      push("tk-com", code.slice(i, j)); i = j; continue;
+    }
+    if (code[i] === "<") {
+      let j = i + 1;
+      while (j < n && !/[\s>\/]/.test(code[j])) j++;
+      push("tk-tag", code.slice(i, j));
+      while (j < n && code[j] !== ">") {
+        if (code[j] === '"' || code[j] === "'") {
+          const q = code[j]; let k = code.indexOf(q, j + 1); k = k < 0 ? n : k + 1;
+          push("tk-str", code.slice(j, k)); j = k; continue;
+        }
+        const m = /^[^\s=>\/]+/.exec(code.slice(j, j + 120));
+        if (m) { push("tk-attr", m[0]); j += m[0].length; continue; }
+        push(blank(code[j]), code[j]); j++;
+      }
+      if (j < n) { push("tk-tag", ">"); j++; }
+      i = j; continue;
+    }
+    let j = code.indexOf("<", i); if (j < 0) j = n;
+    push("tk-txt", code.slice(i, j)); i = j;
+  }
+  return out;
+}
+
+function tokMarkdown(code) {
+  const out = [];
+  const lines = code.split("\n");
+  let fence = false;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i], t = line.trim();
+    if (/^(```|~~~)/.test(t)) {
+      out.push(["tk-com", line]); fence = !fence;
+    } else if (fence) {
+      out.push(["tk-str", line]);
+    } else if (/^#{1,6}\s/.test(t)) {
+      out.push(["tk-h", line]);
+    } else if (/^>/.test(t)) {
+      out.push(["tk-com", line]);
+    } else if (/^([-*+]|\d+\.)\s/.test(t)) {
+      const m = /^(\s*)([-*+]|\d+\.)(\s+)/.exec(line);
+      out.push(["tk-txt", m[1]]); out.push(["tk-kw", m[2]]); out.push(["tk-txt", line.slice(m[0].length)]);
+    } else {
+      out.push(["tk-txt", line]);
+    }
+    if (i < lines.length - 1) out.push(["tk-txt", "\n"]);
+  }
+  return out;
+}
+
+function renderLines(tokens) {
+  const lines = [[]];
+  for (const pair of tokens) {
+    const parts = String(pair[1]).split("\n");
+    for (let k = 0; k < parts.length; k++) {
+      if (k > 0) lines.push([]);
+      if (parts[k]) lines[lines.length - 1].push([pair[0], parts[k]]);
+    }
+  }
+  let out = "";
+  for (let i = 0; i < lines.length; i++) {
+    let h = "";
+    for (const pair of lines[i]) {
+      h += pair[0] === "tk-txt" ? escHtml(pair[1]) : `<span class="${pair[0]}">${escHtml(pair[1])}</span>`;
+    }
+    out += `<div class="cl"><span class="ln">${i + 1}</span>${h}</div>`;
+  }
+  return out;
+}
+
+function plainLines(code) {
+  const lines = code.split("\n");
+  let out = "";
+  for (let i = 0; i < lines.length; i++) {
+    out += `<div class="cl"><span class="ln">${i + 1}</span>${escHtml(lines[i])}</div>`;
+  }
+  return out;
+}
+
+function highlightCode(code, lang) {
+  if (lang === "html" || lang === "xml") return renderLines(tokMarkup(code));
+  if (lang === "markdown") return renderLines(tokMarkdown(code));
+  return renderLines(tokGeneric(code, SPEC[lang] || SPEC.text));
+}
+
+function renderTextPreview(s, lang) {
+  const key = `${active}|${currentFile}`;
+  if (key === pvKey && s.code === pvCode) return;
+  pvKey = key; pvCode = s.code;
+  $("edPreview").innerHTML = s.code.length > HL_MAX ? plainLines(s.code) : highlightCode(s.code, lang);
+  $("edPreviewWrap").scrollTop = 0;
+}
+
+function applyFold() {
+  $("edBody").style.display = edFolded ? "none" : "";
+  $("conBody").style.display = conFolded ? "none" : "";
+  $("btnCollapseEd").classList.toggle("collapsed", edFolded);
+  $("btnCollapseCon").classList.toggle("collapsed", conFolded);
+}
+
 // ---------- 侧栏 ----------
 function renderTabs() {
   const list = $("tabList");
@@ -316,14 +575,24 @@ async function selectFile(rel) {
 
 function renderEditor() {
   const s = st();
-  $("edFile").textContent = currentFile || "未选择文件";
+  const rel = currentFile || "";
+  $("edFile").textContent = rel || "未选择文件";
   const isText = !!s && s.type === "text";
   const isImg = !!s && s.type === "image";
   const isBin = !!s && s.type === "binary";
-  const isPy = !!currentFile && extOf(currentFile) === "py";
-  $("edCode").style.display = s && !isText ? "none" : "";
-  $("edCode").value = isText ? s.code : "";
-  $("edCode").disabled = !isText;
+  const isPy = !!rel && extOf(rel) === "py";
+  const lang = langOf(rel);
+  const inEdit = isText && edMode === "edit";
+  const inPrev = isText && edMode === "preview";
+  $("edLang").style.display = isText ? "" : "none";
+  $("edLang").textContent = isText ? lang : "";
+  $("edCode").style.display = inEdit ? "" : "none";
+  $("edCode").value = inEdit ? s.code : "";
+  $("edCode").disabled = !inEdit;
+  $("edPreviewWrap").style.display = inPrev ? "" : "none";
+  if (inPrev) renderTextPreview(s, lang);
+  $("btnModeToggle").style.display = isText ? "" : "none";
+  $("btnModeToggle").textContent = edMode === "edit" ? "预览" : "编辑";
   $("previewBox").style.display = isImg ? "" : "none";
   if (isImg) {
     $("previewImg").src = s.url;
@@ -345,6 +614,16 @@ function renderEditor() {
     $("btnAutoRun").classList.toggle("secondary", true);
   }
 }
+
+// 预览 / 编辑切换
+$("btnModeToggle").onclick = () => {
+  edMode = edMode === "edit" ? "preview" : "edit";
+  renderEditor();
+};
+
+// 文件预览与控制台折叠
+$("btnCollapseEd").onclick = () => { edFolded = !edFolded; applyFold(); };
+$("btnCollapseCon").onclick = () => { conFolded = !conFolded; applyFold(); };
 
 $("edCode").addEventListener("input", () => {
   const s = st();
@@ -533,3 +812,5 @@ setInterval(() => { if (active !== "home") pollLogs(active, false); }, 1200);
 await refresh();
 renderTabs();
 renderProjTable();
+applyFold();
+renderEditor();

@@ -5,7 +5,9 @@
 2. 每个项目一个标签页：左侧 .py 文件树，点文件即可编辑/运行；
 3. 每个项目一个共享控制台：所有运行脚本的 stdout/stderr 汇入，带文件名前缀；
 4. 常驻脚本支持：python -u 子进程持续运行（app.run 等），停止杀进程树；
-5. 自动运行：项目内标记 autoRun 的文件在插件加载时自动拉起。
+5. 自动运行：项目内标记 autoRun 的文件在插件加载时自动拉起；
+6. 文本预览：按文件后缀选择语言做代码块高亮（离线实现，无 CDN 依赖），可一键切换编辑/预览；
+   文件预览区与控制台输出区均可收起/展开。
 
 脚本文件保存在用户自己的项目目录里（不再存配置）；配置只存项目登记，
 删除项目只停止进程并移除登记，绝不删除用户文件。
@@ -64,7 +66,7 @@ except ImportError:  # 部分版本无 astrbot.api.web：Quart 回退
     request = _ReqProxy()
 
 PLUGIN_ID = "astrbot_plugin_script_station"
-VERSION = "2.2.1"
+VERSION = "2.3.0"
 
 MAX_NAME = 64
 MAX_FILE_BYTES = 200_000   # 单文件文本读写上限

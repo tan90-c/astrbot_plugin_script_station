@@ -79,6 +79,25 @@ textarea.code{width:100%;min-height:260px;font-family:Consolas,Menlo,monospace;f
 .pill{display:inline-block;padding:1px 9px;border-radius:999px;font-size:11px;border:1px solid var(--border);color:var(--muted)}
 .pill.on{color:var(--green);border-color:var(--green)}
 .pill.bad{color:var(--red);border-color:var(--red)}
+/* 折叠按钮 + 代码预览 */
+.collapse-btn{background:transparent;border:1px solid var(--border);color:var(--muted);border-radius:6px;width:22px;height:22px;padding:0;cursor:pointer;font-size:11px;line-height:1;flex:none;display:inline-flex;align-items:center;justify-content:center;transition:transform .15s,background .15s,color .15s}
+.collapse-btn:hover{color:var(--text);background:rgba(128,128,128,.14)}
+.collapse-btn.collapsed{transform:rotate(-90deg)}
+.langchip{font-size:10px;letter-spacing:.5px;text-transform:lowercase;color:var(--primary);border:1px solid var(--border);border-radius:5px;padding:0 6px;line-height:16px}
+.codeview-wrap{display:block;border:1px solid var(--border);border-radius:8px;background:var(--cons-bg);max-height:62vh;overflow:auto;min-height:260px}
+pre.codeview{margin:0;padding:10px 12px 12px;color:var(--cons-tx);font:12.5px/1.55 Consolas,Menlo,monospace;white-space:pre;tab-size:4}
+pre.codeview .cl{display:block;min-height:1.55em}
+pre.codeview .ln{display:inline-block;width:3.2em;text-align:right;margin-right:14px;color:#4d5b6b;user-select:none}
+.tk-com{color:#6b7d8f;font-style:italic}
+.tk-str{color:#a5e075}
+.tk-num{color:#f5a97f}
+.tk-kw{color:#c792ea}
+.tk-fn{color:#82aaff}
+.tk-key{color:#7fdbca}
+.tk-op{color:#89ddff}
+.tk-tag{color:#f07178}
+.tk-attr{color:#ffcb6b}
+.tk-h{color:#82aaff;font-weight:700}
 /* 目录浏览模态 */
 #browseMask,#modalMask{display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:999;align-items:center;justify-content:center}
 .dlg{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:16px 18px;width:min(560px,92vw);max-height:80vh;display:flex;flex-direction:column;box-shadow:0 12px 32px rgba(0,0,0,.3)}
@@ -148,29 +167,38 @@ textarea.code{width:100%;min-height:260px;font-family:Consolas,Menlo,monospace;f
         <div class="right-col">
           <div class="card editor-card">
             <div class="bar">
+              <button class="collapse-btn" id="btnCollapseEd" title="收起 / 展开文件预览">▾</button>
               <span class="fname" id="edFile">未选择文件</span>
+              <span class="langchip" id="edLang" style="display:none"></span>
               <span class="dirty" id="edDirty"></span>
               <span style="flex:1"></span>
+              <button class="btn small secondary" id="btnModeToggle" style="display:none">编辑</button>
               <button class="btn small" id="btnSaveFile" disabled>保存</button>
               <button class="btn small run" id="btnRunFile" disabled>▶ 运行</button>
               <button class="btn small stop" id="btnStopFile" disabled>■ 停止</button>
               <button class="btn small secondary" id="btnAutoRun" disabled>设为自动运行</button>
               <button class="btn small danger" id="btnDelFile" disabled>删除文件</button>
             </div>
-            <textarea class="code" id="edCode" spellcheck="false" placeholder="从左侧文件树选择一个文件（任意类型都可编辑，.py 可运行）"></textarea>
-            <div id="previewBox" style="display:none;text-align:center;padding:10px">
-              <img id="previewImg" alt="preview" style="max-width:100%;max-height:52vh;border-radius:8px;background:rgba(128,128,128,.08)"/>
-              <div class="hint" id="previewInfo"></div>
+            <div id="edBody">
+              <div class="codeview-wrap" id="edPreviewWrap" style="display:none">
+                <pre class="codeview" id="edPreview"></pre>
+              </div>
+              <textarea class="code" id="edCode" spellcheck="false" placeholder="从左侧文件树选择一个文件（任意类型都可编辑，.py 可运行）"></textarea>
+              <div id="previewBox" style="display:none;text-align:center;padding:10px">
+                <img id="previewImg" alt="preview" style="max-width:100%;max-height:52vh;border-radius:8px;background:rgba(128,128,128,.08)"/>
+                <div class="hint" id="previewInfo"></div>
+              </div>
+              <div id="binInfo" class="empty" style="display:none"></div>
             </div>
-            <div id="binInfo" class="empty" style="display:none"></div>
           </div>
           <div class="card">
-            <h2>控制台输出（本项目共享）
+            <h2>
+              <button class="collapse-btn" id="btnCollapseCon" title="收起 / 展开控制台">▾</button>控制台输出（本项目共享）
               <span class="con-meta" id="conMeta" style="margin-left:auto"></span>
               <label class="hint" style="display:flex;align-items:center;gap:4px"><input type="checkbox" id="conFollow" checked>自动滚动</label>
               <button class="btn small secondary" id="btnClear">清屏</button>
             </h2>
-            <div id="console"></div>
+            <div id="conBody"><div id="console"></div></div>
           </div>
         </div>
       </div>
