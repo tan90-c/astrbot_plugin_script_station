@@ -1,4 +1,4 @@
-// 脚本挂机面板 v2 — 项目文件夹式
+// 脚本挂机面板 v2.3 — 项目文件夹式（代码块高亮预览 / 可折叠区域）
 const bridge = window.AstrBotPluginView || window.AstrBotPluginPage;
 await bridge.ready();
 
