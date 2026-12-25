@@ -1,4 +1,4 @@
-// 脚本挂机面板 v2.3 — 项目文件夹式（代码块高亮预览 / 可折叠区域）
+// Python脚本挂机面板 v2.4 — 项目文件夹式（高亮代码块编辑器 / 仅 .py 过滤 / 可折叠区域）
 const bridge = window.AstrBotPluginView || window.AstrBotPluginPage;
 await bridge.ready();
 
@@ -9,9 +9,12 @@ let active = "home";              // 'home' | project id
 let currentFile = null;           // 项目内相对路径
 const fileStates = {};            // `${pid}|${rel}` -> {code, dirty}
 const fileCounts = {};            // pid -> N（文件树缓存计数）
+const fileLists = {};             // pid -> {files, truncated}（供「仅 .py」切换时重绘）
 const folds = {};                 // `${pid}|${dir}` -> true(收起)
 const logOffsets = {};            // pid -> cursor
 let logsBusy = false;
+let pyOnly = true;                // 仅显示可执行的 .py（默认勾选，状态存插件配置）
+let pyPrefLoaded = false;         // 服务端偏好只回填一次，避免轮询覆盖手动切换
 const MAX_DOM = 2000;
 
 const $ = (id) => document.getElementById(id);
@@ -62,9 +65,9 @@ const fmtSize = (n) => n >= 1024 * 1024 ? (n / 1048576).toFixed(2) + " MB" : (n 
 
 // ---------- 代码高亮（纯前端离线实现，不依赖 CDN） ----------
 const HL_MAX = 120000;            // 超过此长度的文本不做高亮，仅带行号纯文本展示
-let edMode = "preview";           // 'preview' | 'edit'
 let edFolded = false, conFolded = false;
-let pvKey = "", pvCode = null;    // 预览缓存，避免轮询时重复高亮
+let hlKey = "", hlCode = null;    // 高亮缓存，避免轮询/逐字重复渲染
+let paintTimer = 0;
 
 const LANG_MAP = {
   py: "python", pyw: "python", pyi: "python",
@@ -269,7 +272,7 @@ function tokMarkdown(code) {
   return out;
 }
 
-function renderLines(tokens) {
+function renderLines(tokens, numbered = true) {
   const lines = [[]];
   for (const pair of tokens) {
     const parts = String(pair[1]).split("\n");
@@ -284,32 +287,56 @@ function renderLines(tokens) {
     for (const pair of lines[i]) {
       h += pair[0] === "tk-txt" ? escHtml(pair[1]) : `<span class="${pair[0]}">${escHtml(pair[1])}</span>`;
     }
-    out += `<div class="cl"><span class="ln">${i + 1}</span>${h}</div>`;
+    out += `<div class="cl">${numbered ? `<span class="ln">${i + 1}</span>` : ""}${h}</div>`;
   }
   return out;
 }
 
-function plainLines(code) {
+function plainLines(code, numbered = true) {
   const lines = code.split("\n");
   let out = "";
   for (let i = 0; i < lines.length; i++) {
-    out += `<div class="cl"><span class="ln">${i + 1}</span>${escHtml(lines[i])}</div>`;
+    out += `<div class="cl">${numbered ? `<span class="ln">${i + 1}</span>` : ""}${escHtml(lines[i])}</div>`;
   }
   return out;
 }
 
-function highlightCode(code, lang) {
-  if (lang === "html" || lang === "xml") return renderLines(tokMarkup(code));
-  if (lang === "markdown") return renderLines(tokMarkdown(code));
-  return renderLines(tokGeneric(code, SPEC[lang] || SPEC.text));
+function highlightCode(code, lang, numbered = true) {
+  if (lang === "html" || lang === "xml") return renderLines(tokMarkup(code), numbered);
+  if (lang === "markdown") return renderLines(tokMarkdown(code), numbered);
+  return renderLines(tokGeneric(code, SPEC[lang] || SPEC.text), numbered);
 }
 
-function renderTextPreview(s, lang) {
-  const key = `${active}|${currentFile}`;
-  if (key === pvKey && s.code === pvCode) return;
-  pvKey = key; pvCode = s.code;
-  $("edPreview").innerHTML = s.code.length > HL_MAX ? plainLines(s.code) : highlightCode(s.code, lang);
-  $("edPreviewWrap").scrollTop = 0;
+// 代码编辑器：高亮层跟随透明输入层滚动
+function syncScroll() {
+  const t = $("edCode");
+  if (!t) return;
+  const p = $("edPreview"), g = $("edGutter");
+  p.scrollTop = t.scrollTop;
+  p.scrollLeft = t.scrollLeft;
+  g.scrollTop = t.scrollTop;
+}
+
+function paintEditor() {
+  const s = st();
+  if (!s || s.type !== "text") return;
+  const code = s.code, lang = langOf(currentFile);
+  const key = `${active}|${currentFile}|${lang}`;
+  if (key === hlKey && code === hlCode) return;
+  hlKey = key; hlCode = code;
+  $("edPreview").innerHTML = code.length > HL_MAX ? plainLines(code, false) : highlightCode(code, lang, false);
+  const n = code.split("\n").length;
+  let gutter = "";
+  for (let i = 1; i <= n; i++) gutter += `<span>${i}</span>`;
+  $("edGutter").innerHTML = gutter;
+  const h = Math.round(n * 19.4 + 30);
+  $("edWrap").style.height = Math.max(300, Math.min(Math.round(window.innerHeight * 0.6), h)) + "px";
+  syncScroll();
+}
+
+function schedulePaint() {
+  clearTimeout(paintTimer);
+  paintTimer = setTimeout(paintEditor, 40);
 }
 
 function applyFold() {
@@ -346,7 +373,7 @@ function renderTabs() {
   for (const p of projects) {
     if (q && !p.name.toLowerCase().includes(q) && !p.path.toLowerCase().includes(q)) continue;
     const n = p.status ? p.status.running : 0;
-    const sub = !p.valid ? "⚠ 路径失效" : n ? `运行 ${n} 个脚本` : `${fileCounts[p.id] ?? "-"} 个脚本 · 空闲`;
+    const sub = !p.valid ? "⚠ 路径失效" : n ? `运行 ${n} 个脚本` : `${fileCounts[p.id] ?? "-"} 个${pyOnly ? "脚本" : "文件"} · 空闲`;
     mk(p.id, "📁", p.name, sub, n, false);
   }
 }
@@ -494,7 +521,8 @@ async function loadFiles(pid) {
   try {
     const r = await apiPost("files", { id: pid });
     if (pid !== active) return;
-    fileCounts[pid] = r.files.length;
+    fileLists[pid] = { files: r.files, truncated: !!r.truncated };
+    fileCounts[pid] = countVisible(r.files);
     renderTree(pid, r.files, r.truncated);
     renderTabs();
   } catch (e) {
@@ -503,16 +531,24 @@ async function loadFiles(pid) {
   }
 }
 
+function countVisible(files) {
+  return pyOnly ? files.filter((f) => extOf(f) === "py").length : files.length;
+}
+
 function renderTree(pid, files, truncated) {
   const box = $("fileTree");
   box.innerHTML = "";
-  if (!files.length) {
-    const d = document.createElement("div"); d.className = "empty"; d.textContent = "文件夹内没有 .py 文件";
+  const shown = pyOnly ? files.filter((f) => extOf(f) === "py") : files;
+  if (!shown.length) {
+    const d = document.createElement("div"); d.className = "empty";
+    d.textContent = pyOnly && files.length
+      ? "没有 .py 脚本（取消勾选「仅 .py」可查看全部文件）"
+      : "文件夹内没有文件";
     box.appendChild(d); return;
   }
   // 构建树
   const root = { dirs: {}, files: [] };
-  for (const f of files) {
+  for (const f of shown) {
     const parts = f.split("/");
     let node = root;
     for (let i = 0; i < parts.length - 1; i++) node = node.dirs[parts[i]] ??= { dirs: {}, files: [] };
@@ -542,7 +578,7 @@ function renderTree(pid, files, truncated) {
   };
   walk(root, "", 0);
   if (truncated) {
-    const d = document.createElement("div"); d.className = "hint"; d.textContent = `文件过多，仅显示前 ${files.length} 个`;
+    const d = document.createElement("div"); d.className = "hint"; d.textContent = `文件过多，仅显示前 ${shown.length} 个`;
     box.appendChild(d);
   }
 }
@@ -582,17 +618,18 @@ function renderEditor() {
   const isBin = !!s && s.type === "binary";
   const isPy = !!rel && extOf(rel) === "py";
   const lang = langOf(rel);
-  const inEdit = isText && edMode === "edit";
-  const inPrev = isText && edMode === "preview";
   $("edLang").style.display = isText ? "" : "none";
   $("edLang").textContent = isText ? lang : "";
-  $("edCode").style.display = inEdit ? "" : "none";
-  $("edCode").value = inEdit ? s.code : "";
-  $("edCode").disabled = !inEdit;
-  $("edPreviewWrap").style.display = inPrev ? "" : "none";
-  if (inPrev) renderTextPreview(s, lang);
-  $("btnModeToggle").style.display = isText ? "" : "none";
-  $("btnModeToggle").textContent = edMode === "edit" ? "预览" : "编辑";
+  $("edWrap").style.display = isText ? "" : "none";
+  $("edEmpty").style.display = s ? "none" : "";
+  if (isText) {
+    if ($("edCode").value !== s.code) {
+      $("edCode").value = s.code;
+      $("edCode").scrollTop = 0;
+      $("edCode").scrollLeft = 0;
+    }
+    paintEditor();
+  }
   $("previewBox").style.display = isImg ? "" : "none";
   if (isImg) {
     $("previewImg").src = s.url;
@@ -615,29 +652,61 @@ function renderEditor() {
   }
 }
 
-// 预览 / 编辑切换
-$("btnModeToggle").onclick = () => {
-  edMode = edMode === "edit" ? "preview" : "edit";
-  renderEditor();
-};
-
-// 文件预览与控制台折叠
+// 折叠
 $("btnCollapseEd").onclick = () => { edFolded = !edFolded; applyFold(); };
 $("btnCollapseCon").onclick = () => { conFolded = !conFolded; applyFold(); };
 
 $("edCode").addEventListener("input", () => {
   const s = st();
-  if (s) { s.code = $("edCode").value; s.dirty = true; renderEditor(); }
+  if (!s) return;
+  s.code = $("edCode").value;
+  s.dirty = true;
+  $("edDirty").textContent = "● 未保存";
+  $("btnSaveFile").disabled = false;
+  schedulePaint();
 });
 $("edCode").addEventListener("keydown", (e) => {
   if (e.key === "Tab" && st()) {
     e.preventDefault();
     const el = e.target, pos = el.selectionStart;
     el.setRangeText("    ", pos, el.selectionEnd, "end");
-    const s = st(); s.code = el.value; s.dirty = true; renderEditor();
+    const s = st();
+    s.code = el.value; s.dirty = true;
+    $("edDirty").textContent = "● 未保存";
+    $("btnSaveFile").disabled = false;
+    schedulePaint();
   }
   if (e.key === "s" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); $("btnSaveFile").click(); }
 });
+$("edCode").addEventListener("scroll", syncScroll);
+// 输入法组字期间露出输入层文字，避免中文候选/上屏时看不见
+$("edCode").addEventListener("compositionstart", () => {
+  $("edPreview").style.opacity = "0";
+  $("edCode").style.color = "var(--cons-tx)";
+});
+$("edCode").addEventListener("compositionend", () => {
+  $("edPreview").style.opacity = "1";
+  $("edCode").style.color = "transparent";
+  schedulePaint();
+});
+
+// 「仅 .py」过滤（默认勾选，选择写回插件配置记忆）
+$("pyOnly").onchange = async () => {
+  pyOnly = $("pyOnly").checked;
+  pyPrefLoaded = true;
+  if (active !== "home") {
+    const cached = fileLists[active];
+    if (cached) {
+      fileCounts[active] = countVisible(cached.files);
+      renderTree(active, cached.files, cached.truncated);
+    } else {
+      loadFiles(active);
+    }
+  }
+  renderTabs();
+  toast(pyOnly ? "仅显示 .py 脚本" : "显示全部文件");
+  try { await apiPost("ui_pref", { pyOnly }); } catch {}
+};
 
 async function saveCurrent() {
   const s = st();
@@ -795,6 +864,20 @@ async function refresh() {
       baseDir = res.base;
       $("projPath").placeholder = "留空=在默认目录创建：" + baseDir;
     }
+    if (!pyPrefLoaded && typeof res.pyOnly === "boolean") {
+      pyPrefLoaded = true;
+      if (pyOnly !== res.pyOnly) {
+        pyOnly = res.pyOnly;
+        $("pyOnly").checked = pyOnly;
+        if (active !== "home") {
+          const cached = fileLists[active];
+          if (cached) {
+            fileCounts[active] = countVisible(cached.files);
+            renderTree(active, cached.files, cached.truncated);
+          }
+        }
+      }
+    }
     renderTabs();
     if (active === "home") renderProjTable();
     else {
@@ -810,6 +893,7 @@ setInterval(refresh, 2500);
 setInterval(() => { if (active !== "home") pollLogs(active, false); }, 1200);
 
 await refresh();
+$("pyOnly").checked = pyOnly;
 renderTabs();
 renderProjTable();
 applyFold();

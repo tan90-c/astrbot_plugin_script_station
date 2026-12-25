@@ -1,13 +1,13 @@
 # -*- coding: utf-8 -*-
-"""astrbot_plugin_script_station v2 — 脚本挂机面板（项目文件夹版）
+"""astrbot_plugin_script_station v2 — Python脚本挂机面板（项目文件夹版）
 
 1. 首页添加「项目文件夹」（本机绝对路径，带目录浏览选择器）；
-2. 每个项目一个标签页：左侧 .py 文件树，点文件即可编辑/运行；
+2. 每个项目一个标签页：左侧文件树（默认只显示 .py，可切换显示全部），点开即在代码块编辑器中直接修改；
 3. 每个项目一个共享控制台：所有运行脚本的 stdout/stderr 汇入，带文件名前缀；
 4. 常驻脚本支持：python -u 子进程持续运行（app.run 等），停止杀进程树；
 5. 自动运行：项目内标记 autoRun 的文件在插件加载时自动拉起；
-6. 文本预览：按文件后缀选择语言做代码块高亮（离线实现，无 CDN 依赖），可一键切换编辑/预览；
-   文件预览区与控制台输出区均可收起/展开。
+6. 编辑器：行号 + 语法高亮的代码块（按后缀选语言，离线实现无 CDN 依赖），透明输入层直接打字；
+   编辑器与控制台输出区均可收起/展开。
 
 脚本文件保存在用户自己的项目目录里（不再存配置）；配置只存项目登记，
 删除项目只停止进程并移除登记，绝不删除用户文件。
@@ -66,7 +66,7 @@ except ImportError:  # 部分版本无 astrbot.api.web：Quart 回退
     request = _ReqProxy()
 
 PLUGIN_ID = "astrbot_plugin_script_station"
-VERSION = "2.3.0"
+VERSION = "2.4.0"
 
 MAX_NAME = 64
 MAX_FILE_BYTES = 200_000   # 单文件文本读写上限
@@ -78,6 +78,25 @@ MAX_TREE_DEPTH = 6
 MAX_BROWSE_DIRS = 400
 ID_RE = re.compile(r"^[0-9a-f]{8,32}$")
 MK_NAME_RE = re.compile(r'^[^\\/:*?"<>|]{1,50}$')
+
+
+def _as_bool(value, default: bool = False) -> bool:
+    """把配置里的 bool/"false"/0 等统一成 bool。"""
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return default
+    if isinstance(value, (int, float)):
+        return bool(value)
+    if isinstance(value, str):
+        v = value.strip().lower()
+        if v in ("1", "true", "yes", "on"):
+            return True
+        if v in ("0", "false", "no", "off", ""):
+            return False
+    return default
+
+
 SKIP_DIRS = {
     "__pycache__", ".git", ".svn", ".hg", "node_modules", ".venv", "venv",
     "env", ".idea", ".vscode", "dist", "build", ".tox", ".mypy_cache",
@@ -130,7 +149,7 @@ class ProjectConsole:
         }
 
 
-@register(PLUGIN_ID, "tan90-c", "项目文件夹式 Python 脚本挂机面板", VERSION,
+@register(PLUGIN_ID, "tan90-c", "Python 脚本挂机面板：项目文件夹式，点开 .py 直接编辑/运行", VERSION,
           "https://github.com/tan90-c/astrbot_plugin_script_station")
 class ScriptStation(Star):
     def __init__(self, context: Context, config: dict | None = None):
@@ -144,7 +163,7 @@ class ScriptStation(Star):
             a(f"/{PLUGIN_ID}/projects/delete", self.web_delete_project, ["POST"], "删除项目(不删文件)")
             a(f"/{PLUGIN_ID}/browse", self.web_browse, ["POST"], "浏览本机目录")
             a(f"/{PLUGIN_ID}/mkdir", self.web_mkdir, ["POST"], "新建子文件夹")
-            a(f"/{PLUGIN_ID}/files", self.web_files, ["POST"], "项目内 .py 文件树")
+            a(f"/{PLUGIN_ID}/files", self.web_files, ["POST"], "项目内文件树")
             a(f"/{PLUGIN_ID}/read_file", self.web_read_file, ["POST"], "读取文件")
             a(f"/{PLUGIN_ID}/write_file", self.web_write_file, ["POST"], "保存文件")
             a(f"/{PLUGIN_ID}/delete_file", self.web_delete_file, ["POST"], "删除文件")
@@ -153,6 +172,7 @@ class ScriptStation(Star):
             a(f"/{PLUGIN_ID}/stop", self.web_stop, ["POST"], "停止一个/全部进程")
             a(f"/{PLUGIN_ID}/logs", self.web_logs, ["POST"], "增量拉取控制台")
             a(f"/{PLUGIN_ID}/clear_log", self.web_clear_log, ["POST"], "清空控制台")
+            a(f"/{PLUGIN_ID}/ui_pref", self.web_ui_pref, ["POST"], "保存面板勾选偏好")
         else:  # pragma: no cover
             logger.warning("[%s] 当前 AstrBot 不支持 register_web_api，面板不可用", PLUGIN_ID)
 
@@ -188,6 +208,10 @@ class ScriptStation(Star):
             if isinstance(p, dict) and p.get("id") == pid:
                 return p
         return None
+
+    def _cfg_py_only(self) -> bool:
+        """文件树「仅 .py」勾选状态（默认开启，由面板写入配置记忆）。"""
+        return _as_bool(self.config.get("filter_py_only", True), True)
 
     async def _save(self) -> None:
         try:
@@ -398,7 +422,19 @@ class ScriptStation(Star):
                     "running": 0, "procs": [], "lines": 0, "cursor": 0},
             })
         return json_response({"ok": True, "projects": items, "base": self._base_dir(),
-                              "version": VERSION})
+                              "pyOnly": self._cfg_py_only(), "version": VERSION})
+
+    async def web_ui_pref(self):
+        body = await self._body()
+        if body is None:
+            return error_response("请求体必须是 JSON 对象")
+        if "pyOnly" in body:
+            self.config["filter_py_only"] = _as_bool(body.get("pyOnly"), True)
+        try:
+            await self._save()
+        except Exception as e:
+            return error_response(f"保存失败: {e}")
+        return json_response({"ok": True, "pyOnly": self._cfg_py_only()})
 
     async def web_save_project(self):
         body = await self._body()

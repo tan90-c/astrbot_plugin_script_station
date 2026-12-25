@@ -1,15 +1,25 @@
 name: astrbot_plugin_script_station
-display_name: 脚本挂机面板
-desc: 项目文件夹式脚本挂机面板：选择本机项目目录，文件树点开 .py 即可编辑/运行/停止，每个项目一个实时控制台，支持 app.run 常驻服务与自动运行。
+display_name: Python脚本挂机面板
+short_desc: 项目文件夹式 Python 脚本挂机：点开 .py 直接编辑/运行，每项目一个实时控制台
+desc: 选择本机项目目录，文件树点开 .py 即可编辑（语法高亮代码块）、运行、停止；每个项目一个实时控制台，支持 app.run 常驻服务、自动运行、进程树停止与文件增删。
 author: tan90-c
-version: 2.3.0
+version: 2.4.0
 repo: https://github.com/tan90-c/astrbot_plugin_script_station
 astrbot_version: ">=4.26.0"
+views:
+  - name: dashboard
+    target: plugin_page
+    title: Python脚本挂机面板
+    description: 项目文件夹、脚本编辑与运行、实时控制台
+    icon: logo.png
 support_platforms:
   - qq_official
   - qq_official_webhook
   - aiocqhttp
 tags:
+  - python
+  - script
   - 脚本
+  - 挂机
   - 面板
   - 工具

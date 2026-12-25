@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>脚本挂机面板</title>
+<title>Python脚本挂机面板</title>
 <style>
 :root{--bg:#f5f6fa;--card:#fff;--text:#1a1a2e;--muted:#6b7280;--border:#e5e7eb;--primary:#4f6ef2;--primary-dark:#3b57d9;--green:#10b981;--red:#ef4444;--amber:#f59e0b;--radius:12px;--sb:#f7f8fb;--cons-bg:#0f1419;--cons-tx:#d5dae0;}
 [data-theme="dark"]{--bg:#14151f;--card:#1e1f2c;--text:#e6e6ee;--muted:#9ca3af;--border:#2c2d3d;--primary:#6b86f5;--primary-dark:#5773e8;--sb:#191a26;--cons-bg:#101216;--cons-tx:#cfd6dd;}
@@ -68,7 +68,17 @@ th{color:var(--muted);font-size:11px;font-weight:600}
 .tree .tw{width:12px;flex:none;text-align:center;font-size:10px}
 .editor-card .bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}
 .editor-card .fname{font-weight:600;font-size:13px}
-textarea.code{width:100%;min-height:260px;font-family:Consolas,Menlo,monospace;font-size:12.5px;line-height:1.55;white-space:pre;tab-size:4;resize:vertical}
+.card h2 label.chk{display:flex;align-items:center;gap:4px;font-weight:400;cursor:pointer;white-space:nowrap}
+.card h2 label.chk input{margin:0}
+/* 代码编辑器：行号 + 高亮层 + 透明输入层 */
+.codeedit-wrap{display:flex;border:1px solid var(--border);border-radius:8px;background:var(--cons-bg);overflow:hidden;min-height:300px}
+.ce-gutter{flex:none;width:54px;padding:10px 0 12px;overflow:hidden;text-align:right;color:#4d5b6b;font:12.5px/1.55 Consolas,Menlo,monospace;user-select:none;background:rgba(255,255,255,.02);border-right:1px solid rgba(255,255,255,.06)}
+.ce-gutter span{display:block;padding-right:10px}
+.ce-main{position:relative;flex:1;min-width:0}
+.ce-main pre.codeview{position:absolute;inset:0;margin:0;padding:10px 12px 12px;overflow:hidden;pointer-events:none;white-space:pre;transition:opacity .08s}
+.ce-main textarea.ce-input{position:absolute;inset:0;width:100%;height:100%;margin:0;padding:10px 12px 12px;border:0;outline:none;resize:none;background:transparent;color:transparent;caret-color:#8ab8ff;font:12.5px/1.55 Consolas,Menlo,monospace;white-space:pre;tab-size:4;letter-spacing:0;overflow:auto}
+.ce-main textarea.ce-input::placeholder{color:var(--muted)}
+.ce-main textarea.ce-input::selection{background:rgba(110,168,255,.34)}
 /* 控制台 */
 .con-meta{font-size:11px;color:var(--muted);margin-right:auto}
 #console{background:var(--cons-bg);color:var(--cons-tx);font:12.5px/1.6 Consolas,Menlo,monospace;border-radius:8px;padding:10px 12px;height:320px;overflow-y:auto;white-space:pre-wrap;word-break:break-all}
@@ -84,7 +94,6 @@ textarea.code{width:100%;min-height:260px;font-family:Consolas,Menlo,monospace;f
 .collapse-btn:hover{color:var(--text);background:rgba(128,128,128,.14)}
 .collapse-btn.collapsed{transform:rotate(-90deg)}
 .langchip{font-size:10px;letter-spacing:.5px;text-transform:lowercase;color:var(--primary);border:1px solid var(--border);border-radius:5px;padding:0 6px;line-height:16px}
-.codeview-wrap{display:block;border:1px solid var(--border);border-radius:8px;background:var(--cons-bg);max-height:62vh;overflow:auto;min-height:260px}
 pre.codeview{margin:0;padding:10px 12px 12px;color:var(--cons-tx);font:12.5px/1.55 Consolas,Menlo,monospace;white-space:pre;tab-size:4}
 pre.codeview .cl{display:block;min-height:1.55em}
 pre.codeview .ln{display:inline-block;width:3.2em;text-align:right;margin-right:14px;color:#4d5b6b;user-select:none}
@@ -124,8 +133,8 @@ pre.codeview .ln{display:inline-block;width:3.2em;text-align:right;margin-right:
   <main class="main">
     <!-- 首页 -->
     <div id="homeView">
-      <h1>首页</h1>
-      <div class="sub">添加项目文件夹即新增标签页，选择文件夹内的 .py 脚本即可运行</div>
+      <h1>Python脚本挂机面板</h1>
+      <div class="sub">添加项目文件夹即新增标签页，选择文件夹内的 .py 脚本即可编辑与运行</div>
       <div class="card">
         <h2>添加项目（本机文件夹）</h2>
         <div class="toolbar">
@@ -146,7 +155,7 @@ pre.codeview .ln{display:inline-block;width:3.2em;text-align:right;margin-right:
       </div>
       <div class="card">
         <h2>使用说明</h2>
-        <div class="hint">1. 文件树展示项目内全部文件：.py 可运行；其它文本文件可编辑/删除；图片可预览；二进制文件只展示信息<br>2. 每个项目一个共享控制台（所有运行脚本的输出汇入，带文件名前缀）<br>3. 支持 app.run(host=..., port=...) 等常驻脚本，停止时杀整个进程树<br>4. 「设为自动运行」的文件在 AstrBot 启动/插件重载后自动拉起<br>5. 删除项目只解除登记，不会删除你的文件夹；删除单个文件会真删，请谨慎</div>
+        <div class="hint">1. 文件树默认只显示 .py 脚本（勾选「仅 .py」，含 .py 的文件夹才会出现）；取消勾选可查看全部文件：其它文本可编辑/删除，图片可预览，二进制只展示信息<br>2. 点开文件即进入代码编辑器：带行号与语法高亮的代码块，直接改字，Ctrl+S 保存<br>3. 每个项目一个共享控制台（所有运行脚本的输出汇入，带文件名前缀）<br>4. 支持 app.run(host=..., port=...) 等常驻脚本，停止时杀整个进程树<br>5. 「设为自动运行」的文件在 AstrBot 启动/插件重载后自动拉起<br>6. 删除项目只解除登记，不会删除你的文件夹；删除单个文件会真删，请谨慎</div>
       </div>
     </div>
     <!-- 项目视图 -->
@@ -161,18 +170,20 @@ pre.codeview .ln{display:inline-block;width:3.2em;text-align:right;margin-right:
       </div>
       <div class="proj-body">
         <div class="card tree-card">
-          <h2>脚本文件 <button class="btn small secondary" id="btnRefreshFiles" style="margin-left:auto">刷新</button></h2>
+          <h2>脚本文件
+            <label class="chk hint" style="margin-left:auto" title="勾选后只显示可执行的 .py 脚本（含 .py 的文件夹才显示）"><input type="checkbox" id="pyOnly" checked />仅 .py</label>
+            <button class="btn small secondary" id="btnRefreshFiles">刷新</button>
+          </h2>
           <div class="tree" id="fileTree"><div class="empty">加载中…</div></div>
         </div>
         <div class="right-col">
           <div class="card editor-card">
             <div class="bar">
-              <button class="collapse-btn" id="btnCollapseEd" title="收起 / 展开文件预览">▾</button>
+              <button class="collapse-btn" id="btnCollapseEd" title="收起 / 展开编辑器">▾</button>
               <span class="fname" id="edFile">未选择文件</span>
               <span class="langchip" id="edLang" style="display:none"></span>
               <span class="dirty" id="edDirty"></span>
               <span style="flex:1"></span>
-              <button class="btn small secondary" id="btnModeToggle" style="display:none">编辑</button>
               <button class="btn small" id="btnSaveFile" disabled>保存</button>
               <button class="btn small run" id="btnRunFile" disabled>▶ 运行</button>
               <button class="btn small stop" id="btnStopFile" disabled>■ 停止</button>
@@ -180,10 +191,14 @@ pre.codeview .ln{display:inline-block;width:3.2em;text-align:right;margin-right:
               <button class="btn small danger" id="btnDelFile" disabled>删除文件</button>
             </div>
             <div id="edBody">
-              <div class="codeview-wrap" id="edPreviewWrap" style="display:none">
-                <pre class="codeview" id="edPreview"></pre>
+              <div class="codeedit-wrap" id="edWrap" style="display:none">
+                <div class="ce-gutter" id="edGutter"></div>
+                <div class="ce-main">
+                  <pre class="codeview" id="edPreview"></pre>
+                  <textarea class="ce-input" id="edCode" spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off" placeholder="从左侧文件树选择一个文件（任意类型都可编辑，.py 可运行）"></textarea>
+                </div>
               </div>
-              <textarea class="code" id="edCode" spellcheck="false" placeholder="从左侧文件树选择一个文件（任意类型都可编辑，.py 可运行）"></textarea>
+              <div class="empty" id="edEmpty">从左侧文件树选择一个文件：直接改、Ctrl+S 保存，.py 可 ▶ 运行</div>
               <div id="previewBox" style="display:none;text-align:center;padding:10px">
                 <img id="previewImg" alt="preview" style="max-width:100%;max-height:52vh;border-radius:8px;background:rgba(128,128,128,.08)"/>
                 <div class="hint" id="previewInfo"></div>
